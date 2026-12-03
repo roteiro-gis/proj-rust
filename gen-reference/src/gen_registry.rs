@@ -3130,6 +3130,107 @@ fn main() {
         operation.area_codes.sort_unstable();
         operation.area_codes.dedup();
     }
+
+    // A CRS's own areas of use, keyed by the proj.db table its usage rows
+    // name. The registry stores geographic 3D CRSs as compounds with an
+    // ellipsoidal vertical component; their usages are on geodetic_crs.
+    let mut crs_area_codes: BTreeMap<(&'static str, u32), Vec<u32>> = BTreeMap::new();
+    for code in geo_crs
+        .iter()
+        .map(|crs| crs.code)
+        .chain(geocentric_crs.iter().map(|crs| crs.code))
+    {
+        crs_area_codes.insert(("geodetic_crs", code), Vec::new());
+    }
+    for crs in &proj_crs {
+        crs_area_codes.insert(("projected_crs", crs.code), Vec::new());
+    }
+    for crs in &vertical_crs {
+        crs_area_codes.insert(("vertical_crs", crs.code), Vec::new());
+    }
+    for crs in &compound_crs {
+        crs_area_codes.insert((compound_crs_table(crs), crs.code), Vec::new());
+    }
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT object_table_name,
+                        CAST(object_code AS TEXT),
+                        CAST(extent.code AS TEXT),
+                        extent.name,
+                        extent.west_lon,
+                        extent.south_lat,
+                        extent.east_lon,
+                        extent.north_lat
+                 FROM usage
+                 JOIN extent
+                   ON extent.auth_name = usage.extent_auth_name
+                  AND extent.code = usage.extent_code
+                 WHERE object_auth_name='EPSG'
+                   AND extent.auth_name='EPSG'
+                   AND object_table_name IN ('geodetic_crs','projected_crs','vertical_crs','compound_crs')
+                 ORDER BY object_table_name,
+                          CAST(object_code AS INTEGER),
+                          CAST(extent.code AS INTEGER)",
+            )
+            .unwrap();
+        for row in stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<f64>>(4)?,
+                    row.get::<_, Option<f64>>(5)?,
+                    row.get::<_, Option<f64>>(6)?,
+                    row.get::<_, Option<f64>>(7)?,
+                ))
+            })
+            .unwrap()
+            .map(|row| row.unwrap())
+        {
+            let (Some(crs_code), Some(extent_code)) =
+                (parse_u32_code(&row.1), parse_u32_code(&row.2))
+            else {
+                continue;
+            };
+            let table = match row.0.as_str() {
+                "geodetic_crs" => "geodetic_crs",
+                "projected_crs" => "projected_crs",
+                "vertical_crs" => "vertical_crs",
+                "compound_crs" => "compound_crs",
+                _ => continue,
+            };
+            let Some(area_codes) = crs_area_codes.get_mut(&(table, crs_code)) else {
+                continue;
+            };
+            let (Some(west), Some(south), Some(east), Some(north)) = (row.4, row.5, row.6, row.7)
+            else {
+                fatal(format!(
+                    "EPSG:{crs_code} area of use EPSG:{extent_code} has no bounding box"
+                ));
+            };
+            area_codes.push(extent_code);
+            extent_records.entry(extent_code).or_insert(ExtentRecord {
+                code: extent_code,
+                name: row.3,
+                west,
+                south,
+                east,
+                north,
+            });
+        }
+    }
+    for area_codes in crs_area_codes.values_mut() {
+        area_codes.sort_unstable();
+        area_codes.dedup();
+    }
+    let crs_with_area_of_use = crs_area_codes
+        .values()
+        .filter(|area_codes| !area_codes.is_empty())
+        .count();
+
     for pending in pending_horizontal_grid_alternatives {
         let operation = operations[pending.operation_index].clone();
         operations.push(horizontal_grid_alternative_operation(
@@ -3188,6 +3289,7 @@ fn main() {
     eprintln!("Vertical CRS: {}", vertical_crs.len());
     eprintln!("Compound CRS: {}", compound_crs.len());
     eprintln!("Extents: {}", extent_list.len());
+    eprintln!("CRS with an area of use: {crs_with_area_of_use}");
     eprintln!("Grid resources: {}", grid_resources.len());
     eprintln!("Operations: {}", operations.len());
     eprintln!("Vertical operations: {}", vertical_operations.len());
@@ -3254,6 +3356,12 @@ fn main() {
         buf.extend_from_slice(&rec);
     }
 
+    let crs_areas = |table: &'static str, code: u32| -> &[u32] {
+        crs_area_codes
+            .get(&(table, code))
+            .map_or(&[], Vec::as_slice)
+    };
+
     for crs in &geo_crs {
         let mut rec = [0u8; GEO_CRS_RECORD_BASE_SIZE];
         rec[0..4].copy_from_slice(&crs.code.to_le_bytes());
@@ -3261,6 +3369,7 @@ fn main() {
         rec[GEO_CRS_AXIS_ORDER_OFFSET] = crs.axis_order;
         buf.extend_from_slice(&rec);
         write_string_u16(&mut buf, &crs.name);
+        write_area_codes(&mut buf, crs_areas("geodetic_crs", crs.code));
     }
 
     for crs in &proj_crs {
@@ -3277,6 +3386,7 @@ fn main() {
         }
         buf.extend_from_slice(&rec);
         write_string_u16(&mut buf, &crs.name);
+        write_area_codes(&mut buf, crs_areas("projected_crs", crs.code));
     }
 
     for crs in &vertical_crs {
@@ -3286,6 +3396,7 @@ fn main() {
         rec[8..16].copy_from_slice(&canonical_f64(crs.linear_unit_to_meter).to_le_bytes());
         buf.extend_from_slice(&rec);
         write_string_u16(&mut buf, &crs.name);
+        write_area_codes(&mut buf, crs_areas("vertical_crs", crs.code));
     }
 
     for crs in &compound_crs {
@@ -3300,6 +3411,7 @@ fn main() {
         buf.extend_from_slice(&rec);
         write_string_u16(&mut buf, &crs.name);
         write_string_u16(&mut buf, &crs.vertical_name);
+        write_area_codes(&mut buf, crs_areas(compound_crs_table(crs), crs.code));
     }
 
     for extent in &extent_list {
@@ -3426,6 +3538,7 @@ fn main() {
         rec[8..12].copy_from_slice(&crs.base_geographic_crs_code.to_le_bytes());
         buf.extend_from_slice(&rec);
         write_string_u16(&mut buf, &crs.name);
+        write_area_codes(&mut buf, crs_areas("geodetic_crs", crs.code));
     }
 
     let bin_sha256 = sha256_hex(&buf);
@@ -3502,6 +3615,26 @@ fn write_f64(buf: &mut Vec<u8>, value: f64) {
 fn write_string_u16(buf: &mut Vec<u8>, value: &str) {
     proj_epsg_format::write::string_u16(buf, value)
         .unwrap_or_else(|error| fatal(format!("cannot encode registry string {value:?}: {error}")));
+}
+
+/// A CRS record's trailing area list: a `u16` count and `u32` extent codes.
+fn write_area_codes(buf: &mut Vec<u8>, area_codes: &[u32]) {
+    let count = u16::try_from(area_codes.len())
+        .unwrap_or_else(|_| fatal(format!("{} areas of use exceed u16", area_codes.len())));
+    buf.extend_from_slice(&count.to_le_bytes());
+    for area_code in area_codes {
+        buf.extend_from_slice(&area_code.to_le_bytes());
+    }
+}
+
+/// The proj.db table a registry compound CRS comes from: geographic 3D CRSs
+/// are stored as compounds with an ellipsoidal vertical component.
+fn compound_crs_table(crs: &CompoundCrs) -> &'static str {
+    if crs.vertical_kind == VERTICAL_COMPONENT_ELLIPSOIDAL {
+        "geodetic_crs"
+    } else {
+        "compound_crs"
+    }
 }
 
 fn write_optional_f64(buf: &mut Vec<u8>, value: Option<f64>) {

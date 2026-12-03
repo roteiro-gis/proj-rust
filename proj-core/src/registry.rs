@@ -4,8 +4,8 @@ use crate::epsg_db;
 use crate::error::{Error, Result};
 use crate::grid::GridDefinition;
 use crate::operation::{
-    CoordinateOperation, CoordinateOperationId, CoordinateOperationMetadata, SelectionOptions,
-    VerticalGridOperation,
+    AreaOfUse, CoordinateOperation, CoordinateOperationId, CoordinateOperationMetadata,
+    SelectionOptions, VerticalGridOperation,
 };
 use crate::selector;
 
@@ -62,6 +62,30 @@ pub fn lookup_ellipsoid_code_for_datum(code: u32) -> Option<u32> {
 /// compound CRS definitions.
 pub fn lookup_vertical_epsg(code: u32) -> Option<VerticalCrsDef> {
     epsg_db::lookup_vertical(code)
+}
+
+/// Look up the areas of use EPSG gives a CRS, by EPSG code.
+///
+/// These are the CRS's own `USAGE` extents, such as "Austria - west of
+/// 11°50'E" for `EPSG:31257`, not those of the operations that transform it.
+/// Covers every CRS [`lookup_epsg`] and [`lookup_vertical_epsg`] know. A CRS
+/// with several usages returns each distinct extent, in EPSG extent code
+/// order, even when their bounds coincide. An area across the antimeridian
+/// keeps `west > east`, as EPSG states it.
+///
+/// Returns an empty list for a code that is not in the embedded registry or
+/// has no area of use.
+///
+/// ```
+/// let areas = proj_core::lookup_crs_areas_of_use(28992);
+/// assert_eq!(areas[0].name, "Netherlands - onshore");
+/// assert_eq!(
+///     (areas[0].west, areas[0].south, areas[0].east, areas[0].north),
+///     (3.2, 50.75, 7.22, 53.7)
+/// );
+/// ```
+pub fn lookup_crs_areas_of_use(code: u32) -> Vec<AreaOfUse> {
+    epsg_db::lookup_crs_areas_of_use(code)
 }
 
 /// Return deterministic provenance for the embedded EPSG registry artifact.
@@ -385,7 +409,8 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("sha256:"));
-        assert_eq!(value["output"]["byte_len"], 1_103_075);
+        assert_eq!(value["output"]["byte_len"], 1_312_741);
+        assert_eq!(value["counts"]["extents"], 3137);
         assert_eq!(value["counts"]["vertical_crs"], 293);
         assert_eq!(value["counts"]["compound_crs"], 684);
         assert_eq!(value["counts"]["geocentric_crs"], 217);
@@ -713,5 +738,99 @@ mod tests {
         };
 
         operation_candidates_between_with_selection_options(&source, &target, &options).unwrap();
+    }
+
+    fn area_bounds(area: &AreaOfUse) -> (f64, f64, f64, f64) {
+        (area.west, area.south, area.east, area.north)
+    }
+
+    #[test]
+    fn crs_areas_of_use_are_the_crs_own_extents() {
+        for (code, name, bounds) in [
+            (
+                31257,
+                "Austria - west of 11°50'E",
+                (9.53, 46.77, 11.84, 47.61),
+            ),
+            (28992, "Netherlands - onshore", (3.2, 50.75, 7.22, 53.7)),
+            (7415, "Netherlands - onshore", (3.2, 50.75, 7.22, 53.7)),
+            (
+                5555,
+                "Germany - onshore between 6°E and 12°E",
+                (6.0, 47.27, 12.0, 55.09),
+            ),
+            (5850, "Sweden - 18 00", (17.08, 58.66, 19.61, 60.7)),
+        ] {
+            let areas = lookup_crs_areas_of_use(code);
+            assert_eq!(areas.len(), 1, "EPSG:{code}");
+            assert_eq!(areas[0].name, name, "EPSG:{code}");
+            assert_eq!(area_bounds(&areas[0]), bounds, "EPSG:{code}");
+        }
+    }
+
+    #[test]
+    fn crs_area_of_use_differs_from_its_operation_area() {
+        // MGI to WGS 84 is defined for Styria, far east of the Gauss-Krüger
+        // M28 zone, so the CRS's own area cannot come from its operation.
+        let crs = lookup_crs_areas_of_use(31257);
+        let source = lookup_epsg(31257).unwrap();
+        let target = lookup_epsg(4326).unwrap();
+        let operation_areas: Vec<_> = operations_between(&source, &target)
+            .into_iter()
+            .flat_map(|operation| operation.areas_of_use)
+            .collect();
+        assert!(!operation_areas.is_empty());
+        assert!(operation_areas.iter().all(|area| *area != crs[0]));
+    }
+
+    #[test]
+    fn crs_areas_of_use_cover_every_crs_kind() {
+        // Geographic 2D, geocentric, geographic 3D, projected, vertical, and
+        // compound with a gravity-related height.
+        for code in [4326, 4978, 4979, 3857, 5703, 7415] {
+            assert!(
+                !lookup_crs_areas_of_use(code).is_empty(),
+                "EPSG:{code} has no area of use"
+            );
+        }
+        let world = lookup_crs_areas_of_use(4979);
+        assert_eq!(world[0].name, "World");
+        assert_eq!(area_bounds(&world[0]), (-180.0, -90.0, 180.0, 90.0));
+    }
+
+    #[test]
+    fn crs_areas_of_use_keep_every_distinct_usage() {
+        let areas = lookup_crs_areas_of_use(25832);
+        let names: Vec<_> = areas.iter().map(|area| area.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Europe - 6°E to 12°E and ETRS89 by country",
+                "Europe - 6°E to 12°E and ETRF",
+            ]
+        );
+        for area in &areas {
+            assert_eq!(area_bounds(area), (6.0, 36.53, 12.01, 84.01));
+        }
+    }
+
+    #[test]
+    fn crs_areas_of_use_keep_antimeridian_order() {
+        let nzgd2000 = lookup_crs_areas_of_use(4167);
+        assert_eq!(nzgd2000[0].name, "New Zealand");
+        assert_eq!(area_bounds(&nzgd2000[0]), (160.6, -55.95, -171.2, -25.88));
+        assert!(nzgd2000[0].contains_point(crate::Coord::new(180.0, -40.0)));
+        assert!(!nzgd2000[0].contains_point(crate::Coord::new(0.0, -40.0)));
+
+        let pacific = lookup_crs_areas_of_use(3832);
+        assert!(pacific[0].west > pacific[0].east);
+    }
+
+    #[test]
+    fn crs_areas_of_use_are_empty_outside_the_registry() {
+        // 31461 is a deprecated CRS the registry leaves out.
+        for code in [0, 1, 31461, 99_999_999] {
+            assert!(lookup_crs_areas_of_use(code).is_empty(), "EPSG:{code}");
+        }
     }
 }

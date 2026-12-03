@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- add `lookup_crs_areas_of_use`, the areas of use EPSG gives each registry CRS, such as "Austria - west of 11°50'E" for `EPSG:31257`, with the embedded registry format bumped to v13 to record them; areas across the antimeridian keep `west > east`
+
 ## 0.13.1 - 2026-11-01
 
 - fix incorrect longitude when converting southern Lambert Conformal Conic and Albers Equal Area coordinates back to geographic coordinates, including NSW Lambert (`EPSG:8058`) and Australian Albers (`EPSG:9473`)
