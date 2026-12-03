@@ -91,6 +91,9 @@ struct RegistryDb {
     vertical_crs: BTreeMap<u32, VerticalRecord>,
     compound_crs: BTreeMap<u32, CompoundRecord>,
     grids: BTreeMap<u32, GridDefinition>,
+    extents: BTreeMap<u32, AreaOfUse>,
+    /// Extent codes of each CRS's own areas of use, by CRS code.
+    crs_area_codes: HashMap<u32, SmallVec<[u32; 1]>>,
     operations: BTreeMap<u32, CoordinateOperation>,
     vertical_grid_operations: BTreeMap<u32, RegistryVerticalGridOperation>,
     operation_ids_by_crs_pair: HashMap<(u32, u32), Vec<u32>>,
@@ -133,6 +136,7 @@ fn parse_db() -> RegistryDb {
     let num_geocentric = read_u32(EPSG_DATA, 52) as usize;
 
     let mut offset = HEADER_SIZE;
+    let mut crs_area_codes = HashMap::new();
 
     let mut ellipsoids = BTreeMap::new();
     for _ in 0..num_ellipsoids {
@@ -176,17 +180,22 @@ fn parse_db() -> RegistryDb {
     for _ in 0..num_geo {
         let code = read_u32(EPSG_DATA, offset);
         let datum_code = read_u32(EPSG_DATA, offset + 4);
+        let authority_axes = decode_axis_order(EPSG_DATA[offset + GEO_CRS_AXIS_ORDER_OFFSET]);
         let name_len = read_u16(EPSG_DATA, offset + GEO_CRS_RECORD_BASE_SIZE) as usize;
         let name = read_static_string(EPSG_DATA, offset + GEO_CRS_RECORD_BASE_SIZE + 2, name_len);
+        offset = read_crs_area_codes(
+            offset + GEO_CRS_RECORD_BASE_SIZE + 2 + name_len,
+            code,
+            &mut crs_area_codes,
+        );
         geographic_crs.insert(
             code,
             GeographicRecord {
                 datum_code,
-                authority_axes: decode_axis_order(EPSG_DATA[offset + GEO_CRS_AXIS_ORDER_OFFSET]),
+                authority_axes,
                 name,
             },
         );
-        offset += GEO_CRS_RECORD_BASE_SIZE + 2 + name_len;
     }
 
     let mut projected_crs = BTreeMap::new();
@@ -220,7 +229,11 @@ fn parse_db() -> RegistryDb {
                 name,
             },
         );
-        offset += PROJ_CRS_RECORD_BASE_SIZE + 2 + name_len;
+        offset = read_crs_area_codes(
+            offset + PROJ_CRS_RECORD_BASE_SIZE + 2 + name_len,
+            code,
+            &mut crs_area_codes,
+        );
     }
 
     let mut vertical_crs = BTreeMap::new();
@@ -243,7 +256,11 @@ fn parse_db() -> RegistryDb {
                 name,
             },
         );
-        offset += VERTICAL_CRS_RECORD_BASE_SIZE + 2 + name_len;
+        offset = read_crs_area_codes(
+            offset + VERTICAL_CRS_RECORD_BASE_SIZE + 2 + name_len,
+            code,
+            &mut crs_area_codes,
+        );
     }
 
     let mut compound_crs = BTreeMap::new();
@@ -264,6 +281,7 @@ fn parse_db() -> RegistryDb {
         cursor += 2;
         let vertical_name = read_static_string(EPSG_DATA, cursor, vertical_name_len);
         cursor += vertical_name_len;
+        cursor = read_crs_area_codes(cursor, code, &mut crs_area_codes);
         compound_crs.insert(
             code,
             CompoundRecord {
@@ -579,7 +597,11 @@ fn parse_db() -> RegistryDb {
                 name,
             },
         );
-        offset += GEOCENTRIC_CRS_RECORD_BASE_SIZE + 2 + name_len;
+        offset = read_crs_area_codes(
+            offset + GEOCENTRIC_CRS_RECORD_BASE_SIZE + 2 + name_len,
+            code,
+            &mut crs_area_codes,
+        );
     }
     let _ = offset;
 
@@ -602,6 +624,8 @@ fn parse_db() -> RegistryDb {
         vertical_crs,
         compound_crs,
         grids,
+        extents,
+        crs_area_codes,
         operations,
         vertical_grid_operations,
         operation_ids_by_crs_pair,
@@ -822,6 +846,28 @@ fn decode_projection_method(method_id: u8, params: [f64; 7]) -> ProjectionMethod
     }
 }
 
+/// Read a CRS record's trailing area list at `offset`, recording a non-empty
+/// one for `crs_code`, and return the offset past it.
+fn read_crs_area_codes(
+    mut offset: usize,
+    crs_code: u32,
+    crs_area_codes: &mut HashMap<u32, SmallVec<[u32; 1]>>,
+) -> usize {
+    let count = read_u16(EPSG_DATA, offset) as usize;
+    offset += 2;
+    if count > 0 {
+        let codes = (0..count)
+            .map(|index| read_u32(EPSG_DATA, offset + index * 4))
+            .collect();
+        let previous = crs_area_codes.insert(crs_code, codes);
+        assert!(
+            previous.is_none(),
+            "EPSG:{crs_code} has more than one CRS record in the embedded registry"
+        );
+    }
+    offset + count * 4
+}
+
 fn opt_code(code: u32) -> Option<u32> {
     if code == 0 {
         None
@@ -1016,6 +1062,17 @@ pub(crate) fn lookup_datum_code_for_crs(code: u32) -> Option<u32> {
         })
 }
 
+/// Areas of use the authority gives a registry CRS, in extent code order.
+pub(crate) fn lookup_crs_areas_of_use(code: u32) -> Vec<AreaOfUse> {
+    let db = db();
+    db.crs_area_codes
+        .get(&code)
+        .into_iter()
+        .flatten()
+        .filter_map(|area_code| db.extents.get(area_code).cloned())
+        .collect()
+}
+
 pub(crate) fn lookup_operation(code: u32) -> Option<CoordinateOperation> {
     db().operations.get(&code).cloned()
 }
@@ -1200,6 +1257,31 @@ fn extend_index_hits(ids: &mut Vec<u32>, index: &HashMap<(u32, u32), Vec<u32>>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_crs_record_has_an_area_of_use() {
+        let db = db();
+        let codes = db
+            .geographic_crs
+            .keys()
+            .chain(db.geocentric_crs.keys())
+            .chain(db.projected_crs.keys())
+            .chain(db.vertical_crs.keys())
+            .chain(db.compound_crs.keys());
+        for code in codes {
+            let area_codes = db
+                .crs_area_codes
+                .get(code)
+                .unwrap_or_else(|| panic!("EPSG:{code} has no area of use"));
+            for area_code in area_codes {
+                assert!(
+                    db.extents.contains_key(area_code),
+                    "EPSG:{code} names missing extent {area_code}"
+                );
+            }
+        }
+        assert_eq!(db.crs_area_codes.len(), 7027);
+    }
 
     #[test]
     fn db_header_valid() {

@@ -3,7 +3,7 @@
   "generator": "gen-reference gen-registry",
   "registry_format": {
     "magic": "0x45505347",
-    "version": 12
+    "version": 13
   },
   "source_database": {
     "kind": "PROJ proj.db",
@@ -28,8 +28,8 @@
   },
   "output": {
     "file_name": "epsg.bin",
-    "byte_len": 1103075,
-    "sha256": "sha256:934545056213208de768cc2c0516faa0d85c7fd476c3ff4d86962c25c20f8372"
+    "byte_len": 1312741,
+    "sha256": "sha256:02f01875da5d6ad3f8f31b041f370f1941c98fa581fd10b02fb6727734b3ce70"
   },
   "counts": {
     "ellipsoids": 44,
@@ -38,7 +38,7 @@
     "projected_crs": 5235,
     "vertical_crs": 293,
     "compound_crs": 684,
-    "extents": 848,
+    "extents": 3137,
     "grid_resources": 726,
     "operations": 2157,
     "vertical_operations": 716,
