@@ -568,6 +568,35 @@ fn deprecated_custom_operation_loses_whatever_its_stated_accuracy() {
 }
 
 #[test]
+fn forward_and_reverse_select_the_same_registry_operation() {
+    // Operations that tie on every ranking key, such as EPSG:8450 and
+    // EPSG:9690 for GDA2020 and WGS 84, must not be picked by direction.
+    let pairs: BTreeSet<(u32, u32)> = crate::epsg_db::all_operations()
+        .filter_map(|operation| Some((operation.source_crs_epsg?, operation.target_crs_epsg?)))
+        .filter(|(source, target)| source != target)
+        .map(|(source, target)| (source.min(target), source.max(target)))
+        .collect();
+
+    let mut compared = 0;
+    for (a, b) in pairs {
+        let (Ok(forward), Ok(reverse)) = (Transform::from_epsg(a, b), Transform::from_epsg(b, a))
+        else {
+            continue;
+        };
+        compared += 1;
+        assert_eq!(
+            forward.selected_operation().id,
+            reverse.selected_operation().id,
+            "EPSG:{a} -> EPSG:{b} selects {:?} but the reverse selects {:?}",
+            forward.selected_operation().name,
+            reverse.selected_operation().name
+        );
+    }
+
+    assert!(compared >= 500, "only {compared} pairs compared");
+}
+
+#[test]
 fn custom_coordinate_operation_is_ranked_above_registry_candidates() {
     let t = Transform::with_selection_options(
         "EPSG:4267",
