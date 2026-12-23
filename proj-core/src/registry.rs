@@ -164,6 +164,10 @@ pub fn operation_candidates_between(
 
 /// Return selectable operation metadata using the same policy and AOI validation
 /// rules as [`crate::Transform::with_selection_options`].
+///
+/// Engineering CRSs have no candidates here: a transform reaches one only
+/// through the operation that positions it, then the candidates from
+/// [`crate::Transform::engineering_base_crs`] on.
 pub fn operation_candidates_between_with_selection_options(
     source: &CrsDef,
     target: &CrsDef,
@@ -409,14 +413,14 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("sha256:"));
-        assert_eq!(value["output"]["byte_len"], 1_312_741);
+        assert_eq!(value["output"]["byte_len"], 1_323_894);
         assert_eq!(value["counts"]["extents"], 3137);
         assert_eq!(value["counts"]["vertical_crs"], 293);
         assert_eq!(value["counts"]["compound_crs"], 684);
         assert_eq!(value["counts"]["geocentric_crs"], 217);
         assert_eq!(value["counts"]["grid_resources"], 726);
         assert_eq!(value["counts"]["operations"], 2157);
-        assert_eq!(value["counts"]["vertical_operations"], 716);
+        assert_eq!(value["counts"]["vertical_operations"], 796);
         assert!(value["output"]["sha256"]
             .as_str()
             .unwrap()
@@ -685,6 +689,8 @@ mod tests {
             name: "Custom candidate".into(),
             source_crs_epsg: Some(4267),
             target_crs_epsg: Some(4326),
+            source_crs_id: None,
+            target_crs_id: None,
             source_datum_epsg: None,
             target_datum_epsg: None,
             accuracy: None,

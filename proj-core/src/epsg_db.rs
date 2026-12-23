@@ -466,6 +466,8 @@ fn parse_db() -> RegistryDb {
                 name,
                 source_crs_epsg: opt_code(source_crs_epsg),
                 target_crs_epsg: opt_code(target_crs_epsg),
+                source_crs_id: None,
+                target_crs_id: None,
                 source_datum_epsg: opt_code(source_datum_epsg),
                 target_datum_epsg: opt_code(target_datum_epsg),
                 accuracy: if accuracy.is_nan() {
@@ -1075,6 +1077,16 @@ pub(crate) fn lookup_crs_areas_of_use(code: u32) -> Vec<AreaOfUse> {
 
 pub(crate) fn lookup_operation(code: u32) -> Option<CoordinateOperation> {
     db().operations.get(&code).cloned()
+}
+
+/// True for a Helmert with all-zero parameters, which compiles to a no-op.
+pub(crate) fn is_null_helmert(operation: &CoordinateOperation) -> bool {
+    matches!(&operation.method, OperationMethod::Helmert { params } if *params == HelmertParams::identity())
+}
+
+#[cfg(test)]
+pub(crate) fn all_operations() -> impl Iterator<Item = &'static CoordinateOperation> {
+    db().operations.values()
 }
 
 pub(crate) fn lookup_vertical_grid_operation(code: u32) -> Option<VerticalGridOperation> {

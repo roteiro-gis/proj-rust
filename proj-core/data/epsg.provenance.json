@@ -28,8 +28,8 @@
   },
   "output": {
     "file_name": "epsg.bin",
-    "byte_len": 1312741,
-    "sha256": "sha256:02f01875da5d6ad3f8f31b041f370f1941c98fa581fd10b02fb6727734b3ce70"
+    "byte_len": 1323894,
+    "sha256": "sha256:382613e39723540be40078532aa60e4f18fdbaebba78c1d43bd822c2aa4ca283"
   },
   "counts": {
     "ellipsoids": 44,
@@ -41,7 +41,7 @@
     "extents": 3137,
     "grid_resources": 726,
     "operations": 2157,
-    "vertical_operations": 716,
+    "vertical_operations": 796,
     "datum_aliases": 1664,
     "geocentric_crs": 217
   },

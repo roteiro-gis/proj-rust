@@ -33,6 +33,8 @@ fn custom_nad27_to_wgs84_operation(name: &str) -> CoordinateOperation {
         name: name.into(),
         source_crs_epsg: None,
         target_crs_epsg: Some(4326),
+        source_crs_id: None,
+        target_crs_id: None,
         source_datum_epsg: None,
         target_datum_epsg: None,
         accuracy: Some(crate::operation::OperationAccuracy { meters: 5.0 }),
@@ -543,6 +545,57 @@ fn custom_coordinate_operation_is_selected_and_compiled() {
     let (back_lon, back_lat) = inv.convert((lon, lat)).unwrap();
     assert!((back_lon - (-90.0)).abs() < 1e-6, "lon = {back_lon}");
     assert!((back_lat - 45.0).abs() < 1e-6, "lat = {back_lat}");
+}
+
+#[test]
+fn deprecated_custom_operation_loses_whatever_its_stated_accuracy() {
+    let mut deprecated = custom_nad27_to_wgs84_operation("deprecated custom");
+    deprecated.deprecated = true;
+    deprecated.accuracy = Some(crate::operation::OperationAccuracy { meters: 0.001 });
+    let mut current = custom_nad27_to_wgs84_operation("current custom");
+    current.accuracy = Some(crate::operation::OperationAccuracy { meters: 50.0 });
+
+    for operations in [
+        vec![deprecated.clone(), current.clone()],
+        vec![current.clone(), deprecated.clone()],
+    ] {
+        let transform = Transform::with_selection_options(
+            "EPSG:4267",
+            "EPSG:4326",
+            SelectionOptions::new().with_coordinate_operations(operations),
+        )
+        .unwrap();
+        assert_eq!(transform.selected_operation().name, "current custom");
+    }
+}
+
+#[test]
+fn forward_and_reverse_select_the_same_registry_operation() {
+    // Operations that tie on every ranking key, such as EPSG:8450 and
+    // EPSG:9690 for GDA2020 and WGS 84, must not be picked by direction.
+    let pairs: BTreeSet<(u32, u32)> = crate::epsg_db::all_operations()
+        .filter_map(|operation| Some((operation.source_crs_epsg?, operation.target_crs_epsg?)))
+        .filter(|(source, target)| source != target)
+        .map(|(source, target)| (source.min(target), source.max(target)))
+        .collect();
+
+    let mut compared = 0;
+    for (a, b) in pairs {
+        let (Ok(forward), Ok(reverse)) = (Transform::from_epsg(a, b), Transform::from_epsg(b, a))
+        else {
+            continue;
+        };
+        compared += 1;
+        assert_eq!(
+            forward.selected_operation().id,
+            reverse.selected_operation().id,
+            "EPSG:{a} -> EPSG:{b} selects {:?} but the reverse selects {:?}",
+            forward.selected_operation().name,
+            reverse.selected_operation().name
+        );
+    }
+
+    assert!(compared >= 500, "only {compared} pairs compared");
 }
 
 #[test]
@@ -2325,6 +2378,8 @@ fn geoid_grid_with_helmert_horizontal_fails_closed() {
         name: "custom WGS 84 to OSGB36".into(),
         source_crs_epsg: Some(4326),
         target_crs_epsg: None,
+        source_crs_id: None,
+        target_crs_id: None,
         source_datum_epsg: None,
         target_datum_epsg: None,
         accuracy: Some(crate::operation::OperationAccuracy { meters: 5.0 }),
@@ -2377,6 +2432,8 @@ fn geoid_grid_with_horizontal_only_helmert_composes() {
         name: "custom WGS 84 to OSGB36".into(),
         source_crs_epsg: Some(4326),
         target_crs_epsg: None,
+        source_crs_id: None,
+        target_crs_id: None,
         source_datum_epsg: None,
         target_datum_epsg: None,
         accuracy: Some(crate::operation::OperationAccuracy { meters: 5.0 }),
@@ -2429,6 +2486,8 @@ fn geoid_grid_on_other_datum_with_horizontal_only_helmert_fails_closed() {
         name: "custom WGS 84 to OSGB36".into(),
         source_crs_epsg: Some(4326),
         target_crs_epsg: None,
+        source_crs_id: None,
+        target_crs_id: None,
         source_datum_epsg: None,
         target_datum_epsg: None,
         accuracy: Some(crate::operation::OperationAccuracy { meters: 5.0 }),
