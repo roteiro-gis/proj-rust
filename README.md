@@ -55,7 +55,7 @@ With the default `geo-types` feature, `Transform` also supports `geo_types::Coor
 
 ## CRS Input
 
-`proj-core` accepts registry-backed EPSG codes such as `"EPSG:4326"` and `"EPSG:3857"`.
+`proj-core` accepts registry-backed EPSG codes such as `"EPSG:4326"` and `"EPSG:3857"`. `lookup_crs_areas_of_use()` returns the area of use EPSG gives each of those CRSs, such as "Netherlands - onshore" for `EPSG:28992`.
 
 `proj-wkt` accepts:
 

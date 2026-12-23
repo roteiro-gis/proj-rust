@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- add `lookup_crs_areas_of_use`, the areas of use EPSG gives each registry CRS, such as "Austria - west of 11°50'E" for `EPSG:31257`, with the embedded registry format bumped to v13 to record them; areas across the antimeridian keep `west > east`
 - breaking: add `CrsDef::Engineering` and `EngineeringCrsDef` for local Cartesian frames (plant grids, total-station and scanner frames), identified by an authority code such as `GEORIZON:12` through the new `Identifier`; exhaustive matches on `CrsDef` must handle the new variant. A frame transforms to the same frame, converting units and axis order, and to nothing else without an operation
 - breaking: add `OperationMethod::Similarity3D` and `Similarity3DParams`, a seven-parameter similarity with the exact rotation matrix of C PROJ's `+proj=helmert +exact` and an explicit `RotationConvention`, matching `cct` to 1e-9 m; `Similarity3DParams::from_rotation_matrix` takes a fitted rotation matrix and returns the angles in that convention; exhaustive matches on `OperationMethod` must handle the new variant
 - breaking: `CoordinateOperation` gains `source_crs_id` and `target_crs_id`, so struct-literal construction must set them; a custom operation that names one only matches a CRS with that identifier
@@ -12,7 +13,7 @@
 - break remaining selection ties in C PROJ's listing order (larger area of use, null Helmert, shorter name, greater name), improving direct C PROJ selection matches from 218 to 236 of 250 probes; default selection without an area of interest changes between equal-accuracy operations for 46 EPSG code pairs
 - route the horizontal leg of a compound CRS transform through the geographic CRS of its geoid grid like C PROJ, so `EPSG:4979` → `EPSG:6190` uses BD72 to ETRS89 (3) while `EPSG:4326` → `EPSG:4313` keeps the direct Helmert
 - sum step accuracies on generated concatenated operations like C PROJ instead of taking the largest, and sample bridged geoid grids in their own geographic CRS
-- fix `EPSG:4979` ↔ `EPSG:8370` and other WGS 84 3D transforms to compounds on the geoid grid's own CRS failing with no supported vertical grid operation; the embedded registry gains 80 generated vertical bridges and keeps format v12
+- fix `EPSG:4979` ↔ `EPSG:8370` and other WGS 84 3D transforms to compounds on the geoid grid's own CRS failing with no supported vertical grid operation; the embedded registry gains 80 generated vertical bridges in format v13
 
 ## 0.13.1 - 2026-11-01
 

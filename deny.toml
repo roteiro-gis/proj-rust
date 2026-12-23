@@ -7,10 +7,18 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-# RUSTSEC-2026-0344: geotiff-reader 0.8.1 pins tiff-reader 0.8.1 to vulnerable
-# ruzstd 0.8.1. The GeoTIFF grid loader rejects TIFF ZSTD and LERC+ZSTD in
-# every IFD before decoding. Remove this exception after upstream upgrades.
-ignore = ["RUSTSEC-2026-0344"]
+ignore = [
+    # geotiff-reader 0.8.1 pins tiff-reader 0.8.1 to vulnerable ruzstd 0.8.1.
+    # The GeoTIFF grid loader rejects TIFF ZSTD and LERC+ZSTD in every IFD
+    # before decoding. Remove this exception after upstream upgrades.
+    "RUSTSEC-2026-0344",
+    # The workspace never enables libsqlite3-sys's bundled SQLite features.
+    # It is pulled in only by c-proj-compat's system PROJ reference tests,
+    # which use a trusted proj.db. The advisory concerns bundled SQLite;
+    # system SQLite must be maintained separately. proj-sys 0.27 requires
+    # libsqlite3-sys <0.36; remove this exception when that constraint lifts.
+    "RUSTSEC-2026-0459",
+]
 
 [licenses]
 version = 2

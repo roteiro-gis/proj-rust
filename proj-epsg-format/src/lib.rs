@@ -10,13 +10,18 @@
 //! The container is little-endian throughout: a fixed header (magic, version,
 //! twelve section counts) followed by packed variable-length records per
 //! section. Strings are `u16` length-prefixed UTF-8.
+//!
+//! Every CRS record (geographic, projected, vertical, compound, geocentric)
+//! ends, after its strings, with its areas of use: a `u16` count followed by
+//! that many `u32` extent codes, each naming a record of the extents section,
+//! which is shared with operations and grids.
 
 #![forbid(unsafe_code)]
 
 /// `"EPSG"` in big-endian byte order.
 pub const MAGIC: u32 = 0x4550_5347;
 /// Container format version; bump on any layout or semantic change.
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 /// Fixed header: magic (4) + version (2) + reserved (2) + twelve `u32`
 /// section counts.
 pub const HEADER_SIZE: usize = 56;
